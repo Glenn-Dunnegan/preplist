@@ -39,3 +39,13 @@ test('migration preserves old amounts as notes and rejects damaged data', () => 
   assert.equal(countForDate(item, '2027-01-01'), '');
   assert.throws(() => migrateItems([{ id: 'bad' }]));
 });
+
+test('migration preserves photos from both legacy and current inventory', () => {
+  const [legacy] = migrateItems([{ id: '1', name: 'Tomatoes', amount: '2 pans', photo: 'data:image/jpeg;base64,abc' }]);
+  assert.equal(legacy.photo, 'data:image/jpeg;base64,abc');
+  legacy.targets[4] = '5';
+  const [current] = migrateItems([JSON.parse(JSON.stringify(legacy))]);
+  assert.equal(current.photo, legacy.photo);
+  assert.equal(current.targets[4], '5');
+  assert.throws(() => migrateItems([{ id: '2', name: 'Bad photo', photo: 42 }]));
+});

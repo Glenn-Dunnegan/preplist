@@ -9,6 +9,7 @@ export type PrepItem = {
   onHand: string;
   countDate: string;
   note: string;
+  photo?: string;
 };
 
 export function localDate(date = new Date()): string {
@@ -77,6 +78,10 @@ export function migrateItems(value: unknown): PrepItem[] {
       || typeof item.id !== 'string' || typeof item.name !== 'string') {
       throw new Error('Saved inventory has an invalid item.');
     }
+    if ('photo' in item && item.photo !== undefined && typeof item.photo !== 'string') {
+      throw new Error('Saved inventory has an invalid item photo.');
+    }
+    const photo = 'photo' in item && typeof item.photo === 'string' ? item.photo : undefined;
     if ('targets' in item) {
       if (!Array.isArray(item.targets) || item.targets.length !== 7
         || !item.targets.every((target: unknown) => typeof target === 'string')
@@ -86,9 +91,9 @@ export function migrateItems(value: unknown): PrepItem[] {
         || !('note' in item) || typeof item.note !== 'string') {
         throw new Error('Saved inventory has invalid item details.');
       }
-      return { id: item.id, name: item.name, targets: item.targets, unit: item.unit, onHand: item.onHand, countDate: item.countDate, note: item.note };
+      return { id: item.id, name: item.name, targets: item.targets, unit: item.unit, onHand: item.onHand, countDate: item.countDate, note: item.note, photo };
     }
     const legacy = 'amount' in item && typeof item.amount === 'string' ? item.amount : '';
-    return { ...createItem(item.name, legacy), id: item.id };
+    return { ...createItem(item.name, legacy), id: item.id, photo };
   });
 }
