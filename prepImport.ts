@@ -1,6 +1,7 @@
 export const DAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 
 export type ImportedItem = { name: string; amount: string };
+export type SavedList = { id: string; createdAt: string; text: string };
 export type PrepItem = {
   id: string;
   name: string;
@@ -36,6 +37,37 @@ export function needed(target: string, onHand: string): number | null {
 
 export function countForDate(item: PrepItem, date: string): string {
   return item.countDate === date ? item.onHand : '';
+}
+
+export function buildPrepList(items: PrepItem[], now: Date): { text: string } | { error: string } {
+  const today = localDate(now);
+  const day = now.getDay();
+  if (!items.length) return { error: 'Add items before making a prep list.' };
+  if (items.some((item) => !item.unit.trim() || quantity(item.targets[day]) === null)) {
+    return { error: `Set a unit and ${DAYS[day]} target for every item before copying or saving.` };
+  }
+  const missingCounts = items.filter((item) => item.countDate !== today || quantity(item.onHand) === null);
+  if (missingCounts.length) {
+    return { error: `Check the on-hand amount for every item before copying or saving (${missingCounts.length} remaining).` };
+  }
+  const lines = items.flatMap((item) => {
+    const amount = needed(item.targets[day], item.onHand);
+    return amount !== null && amount > 0 ? [`- ${item.name}: ${amount} ${item.unit}`] : [];
+  });
+  return { text: lines.length ? `Prep list - ${DAYS[day]}\n${lines.join('\n')}` : `Prep list - ${DAYS[day]}\nNothing to prep.` };
+}
+
+export function parseSavedLists(value: unknown): SavedList[] {
+  if (!Array.isArray(value)) throw new Error('Saved prep lists are not a list.');
+  return value.map((entry: unknown) => {
+    if (typeof entry !== 'object' || entry === null
+      || !('id' in entry) || typeof entry.id !== 'string'
+      || !('createdAt' in entry) || typeof entry.createdAt !== 'string' || Number.isNaN(Date.parse(entry.createdAt))
+      || !('text' in entry) || typeof entry.text !== 'string') {
+      throw new Error('A saved prep list is invalid.');
+    }
+    return { id: entry.id, createdAt: entry.createdAt, text: entry.text };
+  });
 }
 
 export function parsePrepList(text: string): ImportedItem[] {

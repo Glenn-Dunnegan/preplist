@@ -1,6 +1,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
+import { useRouter } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -19,11 +20,13 @@ import {
   View,
 } from 'react-native';
 import PhotoImport from './PhotoImport';
-import { countForDate, createItem, DAYS, localDate, mergePrepList, migrateItems, needed, quantity, validTarget, type PrepItem } from './prepImport';
+import { buildPrepList, countForDate, createItem, DAYS, localDate, mergePrepList, migrateItems, needed, quantity, validTarget, type PrepItem } from './prepImport';
+import { savePrepList } from './savedLists';
 
 const STORAGE_KEY = '@preplist/items';
 
 export default function App() {
+  const router = useRouter();
   const [items, setItems] = useState<PrepItem[]>([]);
   const [newItemName, setNewItemName] = useState('');
   const [loaded, setLoaded] = useState(false);
@@ -33,7 +36,9 @@ export default function App() {
   const [editError, setEditError] = useState('');
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [date, setDate] = useState(localDate());
+  const [savingList, setSavingList] = useState(false);
   const writeQueue = useRef<Promise<void>>(Promise.resolve());
+  const savingListRef = useRef(false);
   const previewItem = items.find((item) => item.id === previewId);
 
   useEffect(() => {
@@ -165,34 +170,40 @@ export default function App() {
   };
 
   const copyPrepList = async () => {
-    const now = new Date();
-    const today = localDate(now);
-    const day = now.getDay();
-    if (!items.length) {
-      setMessage('Add items before making a prep list.');
+    const result = buildPrepList(items, new Date());
+    if ('error' in result) {
+      setMessage(result.error);
       return;
     }
-    const missingTargets = items.filter((item) => !item.unit.trim() || quantity(item.targets[day]) === null);
-    if (missingTargets.length) {
-      setMessage(`Set a unit and ${DAYS[day]} target for every item before copying.`);
-      return;
-    }
-    const missingCounts = items.filter((item) => item.countDate !== today || quantity(item.onHand) === null);
-    if (missingCounts.length) {
-      setMessage(`Check the on-hand amount for every item before copying (${missingCounts.length} remaining).`);
-      return;
-    }
-    const lines = items.flatMap((item) => {
-      const amount = needed(item.targets[day], item.onHand);
-      return amount !== null && amount > 0 ? [`- ${item.name}: ${amount} ${item.unit}`] : [];
-    });
-    const text = lines.length ? `Prep list - ${DAYS[day]}\n${lines.join('\n')}` : `Prep list - ${DAYS[day]}\nNothing to prep.`;
     try {
-      const copied = await Clipboard.setStringAsync(text);
+      const copied = await Clipboard.setStringAsync(result.text);
       setMessage(copied ? 'Prep list copied. Paste it into a text or email.' : 'Could not copy the prep list. Check clipboard permissions and try again.');
     } catch (error) {
       console.error('Could not copy prep list:', error);
       setMessage('Could not copy the prep list. Check clipboard permissions and try again.');
+    }
+  };
+
+  const generatePrepList = async () => {
+    if (savingListRef.current) return;
+    const now = new Date();
+    const result = buildPrepList(items, now);
+    if ('error' in result) {
+      setMessage(result.error);
+      return;
+    }
+    savingListRef.current = true;
+    setSavingList(true);
+    try {
+      await savePrepList(result.text, now);
+      setMessage('');
+      router.push('/saved');
+    } catch (error) {
+      console.error('Could not save prep list:', error);
+      setMessage('Could not save the prep list. Check storage and try again.');
+    } finally {
+      savingListRef.current = false;
+      setSavingList(false);
     }
   };
 
@@ -208,6 +219,9 @@ export default function App() {
           <Text style={styles.eyebrow}>KITCHEN</Text>
           <Text style={styles.title}>Prep List</Text>
           <Text style={styles.subtitle}>{dayName} · {date} · Saved on this phone</Text>
+          <Pressable accessibilityRole="button" onPress={() => router.push('/saved')}>
+            <Text style={styles.link}>Saved prep lists</Text>
+          </Pressable>
         </View>
 
         {loadError ? <Text accessibilityRole="alert" style={styles.error}>{loadError}</Text> : null}
@@ -280,6 +294,9 @@ export default function App() {
             );
           }}
         />
+        <Pressable disabled={!loaded || savingList} accessibilityRole="button" onPress={() => void generatePrepList()} style={styles.generateButton}>
+          <Text style={styles.copyButtonText}>{savingList ? 'Saving...' : 'Generate & save prep list'}</Text>
+        </Pressable>
         <Pressable disabled={!loaded} accessibilityRole="button" onPress={() => void copyPrepList()} style={styles.copyButton}>
           <Text style={styles.copyButtonText}>Copy prep list</Text>
         </Pressable>
@@ -370,6 +387,7 @@ const styles = StyleSheet.create({
   prep: { color: '#B34A32', fontWeight: '700', fontSize: 15 },
   emptyText: { color: '#69766D', textAlign: 'center', paddingVertical: 36, fontSize: 15 },
   copyButton: { minHeight: 56, marginBottom: 12, borderRadius: 14, backgroundColor: '#B34A32', alignItems: 'center', justifyContent: 'center' },
+  generateButton: { minHeight: 52, marginBottom: 8, borderRadius: 14, backgroundColor: '#20352A', alignItems: 'center', justifyContent: 'center' },
   copyButtonText: { color: '#FFF', fontSize: 18, fontWeight: '800' },
   message: { color: '#20352A', fontSize: 14, marginBottom: 10 },
   error: { color: '#A12A1C', fontSize: 15 },
