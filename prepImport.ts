@@ -9,6 +9,8 @@ export type PrepItem = {
   targets: string[];
   onHand: string;
   countDate: string;
+  onLine: string;
+  lineCountDate: string;
   note: string;
   photo?: string;
 };
@@ -37,6 +39,10 @@ export function needed(target: string, onHand: string): number | null {
 
 export function countForDate(item: PrepItem, date: string): string {
   return item.countDate === date ? item.onHand : '';
+}
+
+export function lineCountForDate(item: PrepItem, date: string): string {
+  return item.lineCountDate === date ? item.onLine : '';
 }
 
 export function buildPrepList(items: PrepItem[], now: Date): { text: string } | { error: string } {
@@ -89,6 +95,8 @@ export function createItem(name: string, note = ''): PrepItem {
     targets: DAYS.map(() => ''),
     onHand: '',
     countDate: '',
+    onLine: '',
+    lineCountDate: '',
     note,
   };
 }
@@ -113,7 +121,13 @@ export function migrateItems(value: unknown): PrepItem[] {
     if ('photo' in item && item.photo !== undefined && typeof item.photo !== 'string') {
       throw new Error('Saved inventory has an invalid item photo.');
     }
+    if (('onLine' in item && typeof item.onLine !== 'string')
+      || ('lineCountDate' in item && typeof item.lineCountDate !== 'string')) {
+      throw new Error('Saved inventory has an invalid line count.');
+    }
     const photo = 'photo' in item && typeof item.photo === 'string' ? item.photo : undefined;
+    const onLine = 'onLine' in item && typeof item.onLine === 'string' ? item.onLine : '';
+    const lineCountDate = 'lineCountDate' in item && typeof item.lineCountDate === 'string' ? item.lineCountDate : '';
     if ('targets' in item) {
       if (!Array.isArray(item.targets) || item.targets.length !== 7
         || !item.targets.every((target: unknown) => typeof target === 'string')
@@ -123,9 +137,9 @@ export function migrateItems(value: unknown): PrepItem[] {
         || !('note' in item) || typeof item.note !== 'string') {
         throw new Error('Saved inventory has invalid item details.');
       }
-      return { id: item.id, name: item.name, targets: item.targets, unit: item.unit, onHand: item.onHand, countDate: item.countDate, note: item.note, photo };
+      return { id: item.id, name: item.name, targets: item.targets, unit: item.unit, onHand: item.onHand, countDate: item.countDate, note: item.note, photo, onLine, lineCountDate };
     }
     const legacy = 'amount' in item && typeof item.amount === 'string' ? item.amount : '';
-    return { ...createItem(item.name, legacy), id: item.id, photo };
+    return { ...createItem(item.name, legacy), id: item.id, photo, onLine, lineCountDate };
   });
 }

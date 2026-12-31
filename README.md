@@ -4,6 +4,10 @@ Generate & save creates a snapshot of the same list used by Copy prep list.
 Saved prep lists can be opened from the inventory screen and copied again.
 History is stored on the current device and is not synced between devices.
 
+Start checklist walks through inventory one item at a time, showing its photo
+and allowing today's on-hand and line counts to be recorded. Line counts are
+for reference only; prep calculations use the on-hand count.
+
 ## Publishing
 
 Set the repository's **Settings > Pages > Build and deployment > Source** to

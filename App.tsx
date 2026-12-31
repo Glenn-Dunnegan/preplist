@@ -1,4 +1,3 @@
-import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { useRouter } from 'expo-router';
@@ -20,52 +19,27 @@ import {
   View,
 } from 'react-native';
 import PhotoImport from './PhotoImport';
-import { buildPrepList, countForDate, createItem, DAYS, localDate, mergePrepList, migrateItems, needed, quantity, validTarget, type PrepItem } from './prepImport';
+import { useInventory } from './InventoryContext';
+import { buildPrepList, countForDate, createItem, DAYS, lineCountForDate, localDate, mergePrepList, needed, quantity, validTarget, type PrepItem } from './prepImport';
 import { savePrepList } from './savedLists';
-
-const STORAGE_KEY = '@preplist/items';
 
 export default function App() {
   const router = useRouter();
-  const [items, setItems] = useState<PrepItem[]>([]);
+  const { items, setItems, loaded, loadError, saveError } = useInventory();
   const [newItemName, setNewItemName] = useState('');
-  const [loaded, setLoaded] = useState(false);
-  const [loadError, setLoadError] = useState('');
   const [message, setMessage] = useState('');
   const [editing, setEditing] = useState<PrepItem | null>(null);
   const [editError, setEditError] = useState('');
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [date, setDate] = useState(localDate());
   const [savingList, setSavingList] = useState(false);
-  const writeQueue = useRef<Promise<void>>(Promise.resolve());
   const savingListRef = useRef(false);
   const previewItem = items.find((item) => item.id === previewId);
 
   useEffect(() => {
-    const loadItems = async () => {
-      try {
-        const saved = await AsyncStorage.getItem(STORAGE_KEY);
-        if (saved !== null) setItems(migrateItems(JSON.parse(saved)));
-        setLoaded(true);
-      } catch (error) {
-        console.error('Could not load inventory:', error);
-        setLoadError('Your saved list could not be loaded. Reload the app before making changes.');
-      }
-    };
-    void loadItems();
     const timer = setInterval(() => setDate(localDate()), 30_000);
     return () => clearInterval(timer);
   }, []);
-
-  useEffect(() => {
-    if (!loaded) return;
-    writeQueue.current = writeQueue.current.then(async () => {
-      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
-    }).catch((error: unknown) => {
-      console.error('Could not save inventory:', error);
-      setMessage('Your changes could not be saved to this phone. Check storage and try again.');
-    });
-  }, [items, loaded]);
 
   const addItem = () => {
     const name = newItemName.trim();
@@ -219,12 +193,25 @@ export default function App() {
           <Text style={styles.eyebrow}>KITCHEN</Text>
           <Text style={styles.title}>Prep List</Text>
           <Text style={styles.subtitle}>{dayName} · {date} · Saved on this phone</Text>
-          <Pressable accessibilityRole="button" onPress={() => router.push('/saved')}>
-            <Text style={styles.link}>Saved prep lists</Text>
-          </Pressable>
+          <View style={styles.headerActions}>
+            <Pressable disabled={!loaded} accessibilityRole="button" onPress={() => {
+              if (!items.length) {
+                setMessage('Add items before starting the checklist.');
+                return;
+              }
+              setMessage('');
+              router.push('/checklist');
+            }} style={styles.checklistButton}>
+              <Text style={styles.checklistButtonText}>Start checklist</Text>
+            </Pressable>
+            <Pressable accessibilityRole="button" onPress={() => router.push('/saved')}>
+              <Text style={styles.link}>Saved prep lists</Text>
+            </Pressable>
+          </View>
         </View>
 
         {loadError ? <Text accessibilityRole="alert" style={styles.error}>{loadError}</Text> : null}
+        {saveError ? <Text accessibilityRole="alert" style={styles.error}>{saveError}</Text> : null}
         <View style={styles.addRow}>
           <TextInput
             accessibilityLabel="New inventory item name"
@@ -255,6 +242,7 @@ export default function App() {
           ListEmptyComponent={<Text style={styles.emptyText}>Add an item, then set its unit and targets for the days you need.</Text>}
           renderItem={({ item }) => {
             const onHand = countForDate(item, date);
+            const onLine = lineCountForDate(item, date);
             const prep = needed(item.targets[dayIndex], onHand);
             return (
               <View style={styles.itemRow}>
@@ -289,6 +277,7 @@ export default function App() {
                   />
                   <Text style={styles.detail}>{item.unit}</Text>
                 </View>
+                {onLine !== '' ? <Text style={styles.detail}>On the line: {onLine} {item.unit} (reference only)</Text> : null}
                 <Text style={styles.prep}>{prep === null || !item.unit ? 'Prep: check target and count' : `Prep: ${prep} ${item.unit}`}</Text>
               </View>
             );
@@ -363,6 +352,9 @@ const styles = StyleSheet.create({
   eyebrow: { color: '#B34A32', fontSize: 12, fontWeight: '800', letterSpacing: 2 },
   title: { color: '#20352A', fontSize: 34, fontWeight: '800' },
   subtitle: { color: '#69766D', fontSize: 14 },
+  headerActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8 },
+  checklistButton: { backgroundColor: '#20352A', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 11 },
+  checklistButtonText: { color: '#FFF', fontSize: 15, fontWeight: '700' },
   addRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
   nameInput: { flex: 1, minHeight: 52, borderRadius: 12, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#DDD9CC', color: '#20352A', paddingHorizontal: 15, fontSize: 16 },
   addButton: { minWidth: 68, minHeight: 52, borderRadius: 12, backgroundColor: '#20352A', alignItems: 'center', justifyContent: 'center' },
