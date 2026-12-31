@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
 import * as ImagePicker from 'expo-image-picker';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Alert,
   FlatList,
@@ -12,18 +12,14 @@ import {
   Platform,
   Pressable,
   SafeAreaView,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
-
-type PrepItem = {
-  id: string;
-  name: string;
-  amount: string;
-  photo?: string;
-};
+import PhotoImport from './PhotoImport';
+import { countForDate, createItem, DAYS, localDate, mergePrepList, migrateItems, needed, quantity, validTarget, type PrepItem } from './prepImport';
 
 const STORAGE_KEY = '@preplist/items';
 
@@ -31,55 +27,57 @@ export default function App() {
   const [items, setItems] = useState<PrepItem[]>([]);
   const [newItemName, setNewItemName] = useState('');
   const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [message, setMessage] = useState('');
+  const [editing, setEditing] = useState<PrepItem | null>(null);
+  const [editError, setEditError] = useState('');
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [date, setDate] = useState(localDate());
+  const writeQueue = useRef<Promise<void>>(Promise.resolve());
   const previewItem = items.find((item) => item.id === previewId);
 
   useEffect(() => {
     const loadItems = async () => {
       try {
-        const savedItems = await AsyncStorage.getItem(STORAGE_KEY);
-        if (savedItems) {
-          setItems(JSON.parse(savedItems));
-        }
-      } catch {
-        Alert.alert('Could not load', 'Your saved inventory could not be loaded.');
-      } finally {
+        const saved = await AsyncStorage.getItem(STORAGE_KEY);
+        if (saved !== null) setItems(migrateItems(JSON.parse(saved)));
         setLoaded(true);
+      } catch (error) {
+        console.error('Could not load inventory:', error);
+        setLoadError('Your saved list could not be loaded. Reload the app before making changes.');
       }
     };
-
     void loadItems();
+    const timer = setInterval(() => setDate(localDate()), 30_000);
+    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
     if (!loaded) return;
-
-    void AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items)).catch(() => {
-      Alert.alert('Could not save', 'Your latest changes could not be saved.');
+    writeQueue.current = writeQueue.current.then(async () => {
+      await AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(items));
+    }).catch((error: unknown) => {
+      console.error('Could not save inventory:', error);
+      setMessage('Your changes could not be saved to this phone. Check storage and try again.');
     });
   }, [items, loaded]);
 
   const addItem = () => {
     const name = newItemName.trim();
     if (!name) return;
-
-    setItems((current) => [
-      ...current,
-      { id: `${Date.now()}-${name}`, name, amount: '' },
-    ]);
+    if (items.some((item) => item.name.toLowerCase() === name.toLowerCase())) {
+      setMessage('That item is already in your list.');
+      return;
+    }
+    const item = createItem(name);
+    setItems((current) => [...current, item]);
     setNewItemName('');
-  };
-
-  const updateAmount = (id: string, amount: string) => {
-    setItems((current) =>
-      current.map((item) => (item.id === id ? { ...item, amount } : item)),
-    );
+    setEditing(item);
+    setMessage('');
   };
 
   const setPhoto = (id: string, photo?: string) => {
-    setItems((current) =>
-      current.map((item) => (item.id === id ? { ...item, photo } : item)),
-    );
+    setItems((current) => current.map((item) => item.id === id ? { ...item, photo } : item));
   };
 
   const pickPhoto = async (id: string, source: 'camera' | 'library') => {
@@ -91,26 +89,27 @@ export default function App() {
         quality: 0.4,
         base64: true,
       };
-
       if (source === 'camera') {
         const permission = await ImagePicker.requestCameraPermissionsAsync();
         if (!permission.granted) {
-          Alert.alert('Camera blocked', 'Allow camera access to take a photo.');
+          setMessage('Allow camera access to take a photo.');
           return;
         }
       }
-
-      const result =
-        source === 'camera'
-          ? await ImagePicker.launchCameraAsync(options)
-          : await ImagePicker.launchImageLibraryAsync(options);
-      const asset = result.canceled ? undefined : result.assets[0];
-      if (!asset?.base64) return;
-
-      // Stored inline so photos persist with the item and work on web.
+      const result = source === 'camera'
+        ? await ImagePicker.launchCameraAsync(options)
+        : await ImagePicker.launchImageLibraryAsync(options);
+      if (result.canceled) return;
+      const asset = result.assets[0];
+      if (!asset.base64) {
+        setMessage('Could not read the selected photo. Please try another image.');
+        return;
+      }
       setPhoto(id, `data:${asset.mimeType ?? 'image/jpeg'};base64,${asset.base64}`);
-    } catch {
-      Alert.alert('Could not add photo', 'Something went wrong picking the photo.');
+      setMessage('');
+    } catch (error) {
+      console.error('Could not add item photo:', error);
+      setMessage('Could not add the photo. Please try again.');
     }
   };
 
@@ -126,391 +125,258 @@ export default function App() {
     ]);
   };
 
-  const removeItem = (id: string) => {
-    setItems((current) => current.filter((item) => item.id !== id));
+  const saveItem = () => {
+    if (!editing) return;
+    const name = editing.name.trim();
+    const unit = editing.unit.trim();
+    if (!name || !unit) {
+      setEditError('Enter an item name and unit.');
+      return;
+    }
+    if (items.some((item) => item.id !== editing.id && item.name.toLowerCase() === name.toLowerCase())) {
+      setEditError('An item with that name already exists.');
+      return;
+    }
+    if (editing.targets.some((target) => !validTarget(target))) {
+      setEditError('Targets must be nonnegative numbers with up to three decimal places, or left blank.');
+      return;
+    }
+    setItems((current) => current.map((item) => item.id === editing.id ? { ...editing, name, unit } : item));
+    setEditing(null);
+    setEditError('');
   };
 
-  const clearPrepAmounts = () => {
-    setItems((current) => current.map((item) => ({ ...item, amount: '' })));
+  const removeItem = () => {
+    if (!editing) return;
+    const id = editing.id;
+    const remove = () => {
+      setItems((current) => current.filter((item) => item.id !== id));
+      setEditing(null);
+      setEditError('');
+    };
+    if (Platform.OS === 'web') {
+      if (window.confirm(`Remove ${editing.name} from this phone?`)) remove();
+    } else {
+      Alert.alert('Remove item?', `Remove ${editing.name} from this phone?`, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Remove', style: 'destructive', onPress: remove },
+      ]);
+    }
   };
 
   const copyPrepList = async () => {
-    const prepItems = items.filter((item) => item.amount.trim());
-    if (prepItems.length === 0) {
-      Alert.alert('Nothing to prep', 'Enter an amount for at least one item.');
+    const now = new Date();
+    const today = localDate(now);
+    const day = now.getDay();
+    if (!items.length) {
+      setMessage('Add items before making a prep list.');
       return;
     }
-
-    const text = prepItems
-      .map((item) => `- ${item.name}: ${item.amount.trim()}`)
-      .join('\n');
-
-    await Clipboard.setStringAsync(text);
-    Alert.alert('Copied', 'The prep list is ready to paste.');
+    const missingTargets = items.filter((item) => !item.unit.trim() || quantity(item.targets[day]) === null);
+    if (missingTargets.length) {
+      setMessage(`Set a unit and ${DAYS[day]} target for every item before copying.`);
+      return;
+    }
+    const missingCounts = items.filter((item) => item.countDate !== today || quantity(item.onHand) === null);
+    if (missingCounts.length) {
+      setMessage(`Check the on-hand amount for every item before copying (${missingCounts.length} remaining).`);
+      return;
+    }
+    const lines = items.flatMap((item) => {
+      const amount = needed(item.targets[day], item.onHand);
+      return amount !== null && amount > 0 ? [`- ${item.name}: ${amount} ${item.unit}`] : [];
+    });
+    const text = lines.length ? `Prep list - ${DAYS[day]}\n${lines.join('\n')}` : `Prep list - ${DAYS[day]}\nNothing to prep.`;
+    try {
+      const copied = await Clipboard.setStringAsync(text);
+      setMessage(copied ? 'Prep list copied. Paste it into a text or email.' : 'Could not copy the prep list. Check clipboard permissions and try again.');
+    } catch (error) {
+      console.error('Could not copy prep list:', error);
+      setMessage('Could not copy the prep list. Check clipboard permissions and try again.');
+    }
   };
+
+  const today = new Date();
+  const dayIndex = today.getDay();
+  const dayName = DAYS[dayIndex];
 
   return (
     <SafeAreaView style={styles.safeArea}>
       <StatusBar style="dark" />
-      <KeyboardAvoidingView
-        style={styles.container}
-        behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-      >
+      <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
         <View style={styles.header}>
-          <View>
-            <Text style={styles.eyebrow}>KITCHEN</Text>
-            <Text style={styles.title}>Prep List</Text>
-          </View>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Clear all prep amounts"
-            onPress={clearPrepAmounts}
-            style={styles.clearButton}
-          >
-            <Text style={styles.clearButtonText}>Clear amounts</Text>
-          </Pressable>
+          <Text style={styles.eyebrow}>KITCHEN</Text>
+          <Text style={styles.title}>Prep List</Text>
+          <Text style={styles.subtitle}>{dayName} · {date} · Saved on this phone</Text>
         </View>
 
+        {loadError ? <Text accessibilityRole="alert" style={styles.error}>{loadError}</Text> : null}
         <View style={styles.addRow}>
           <TextInput
             accessibilityLabel="New inventory item name"
             value={newItemName}
             onChangeText={setNewItemName}
             onSubmitEditing={addItem}
+            editable={loaded}
             placeholder="Add an inventory item"
             placeholderTextColor="#8A9188"
             returnKeyType="done"
             style={styles.nameInput}
           />
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Add inventory item"
-            onPress={addItem}
-            style={({ pressed }) => [
-              styles.addButton,
-              pressed && styles.pressed,
-            ]}
-          >
+          <Pressable disabled={!loaded} accessibilityRole="button" accessibilityLabel="Add inventory item" onPress={addItem} style={styles.addButton}>
             <Text style={styles.addButtonText}>Add</Text>
           </Pressable>
         </View>
 
+        <PhotoImport disabled={!loaded} onImport={(imported) => {
+          setItems((current) => mergePrepList(current, imported));
+          setMessage('Photo items added. Set a unit and targets for the days you need.');
+        }} />
+        {message ? <Text accessibilityRole="alert" style={styles.message}>{message}</Text> : null}
         <FlatList
           data={items}
           keyExtractor={(item) => item.id}
+          keyboardShouldPersistTaps="handled"
           contentContainerStyle={styles.listContent}
-          ListEmptyComponent={
-            <View style={styles.emptyState}>
-              <Text style={styles.emptyTitle}>Your inventory is empty</Text>
-              <Text style={styles.emptyText}>
-                Add items above, then enter how much to prep.
-              </Text>
-            </View>
-          }
-          renderItem={({ item }) => (
-            <View style={styles.itemRow}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Remove ${item.name}`}
-                onPress={() => removeItem(item.id)}
-                style={styles.removeButton}
-              >
-                <Text style={styles.removeButtonText}>×</Text>
-              </Pressable>
-
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={
-                  item.photo ? `View photo of ${item.name}` : `Add photo of ${item.name}`
-                }
-                onPress={() =>
-                  item.photo ? setPreviewId(item.id) : choosePhoto(item.id)
-                }
-                style={styles.photoButton}
-              >
-                {item.photo ? (
-                  <Image source={{ uri: item.photo }} style={styles.photo} />
-                ) : (
-                  <Text style={styles.photoPlaceholder}>+📷</Text>
-                )}
-              </Pressable>
-
-              <Text numberOfLines={2} style={styles.itemName}>
-                {item.name}
-              </Text>
-
-              <TextInput
-                accessibilityLabel={`Amount to prep for ${item.name}`}
-                value={item.amount}
-                onChangeText={(amount) => updateAmount(item.id, amount)}
-                placeholder="Amount"
-                placeholderTextColor="#A0A69E"
-                style={styles.amountInput}
-              />
-            </View>
-          )}
+          ListEmptyComponent={<Text style={styles.emptyText}>Add an item, then set its unit and targets for the days you need.</Text>}
+          renderItem={({ item }) => {
+            const onHand = countForDate(item, date);
+            const prep = needed(item.targets[dayIndex], onHand);
+            return (
+              <View style={styles.itemRow}>
+                <View style={styles.itemHeading}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={item.photo ? `View photo of ${item.name}` : `Add photo of ${item.name}`}
+                    onPress={() => item.photo ? setPreviewId(item.id) : choosePhoto(item.id)}
+                    style={styles.photoButton}
+                  >
+                    {item.photo ? <Image source={{ uri: item.photo }} style={styles.photo} /> : <Text style={styles.photoPlaceholder}>+ Photo</Text>}
+                  </Pressable>
+                  <Text style={styles.itemName}>{item.name}</Text>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${item.name}`} onPress={() => { setEditing({ ...item, targets: [...item.targets] }); setEditError(''); }}>
+                    <Text style={styles.link}>Edit</Text>
+                  </Pressable>
+                </View>
+                <Text style={styles.detail}>Target: {item.unit && quantity(item.targets[dayIndex]) !== null ? `${item.targets[dayIndex]} ${item.unit}` : 'Not set'}</Text>
+                <View style={styles.countRow}>
+                  <Text style={styles.detail}>On hand</Text>
+                  <TextInput
+                    accessibilityLabel={`On hand for ${item.name}`}
+                    value={onHand}
+                    onChangeText={(value) => {
+                      const countDate = localDate();
+                      setDate(countDate);
+                      setItems((current) => current.map((entry) => entry.id === item.id ? { ...entry, onHand: value, countDate } : entry));
+                    }}
+                    keyboardType="decimal-pad"
+                    placeholder="Count"
+                    style={styles.amountInput}
+                  />
+                  <Text style={styles.detail}>{item.unit}</Text>
+                </View>
+                <Text style={styles.prep}>{prep === null || !item.unit ? 'Prep: check target and count' : `Prep: ${prep} ${item.unit}`}</Text>
+              </View>
+            );
+          }}
         />
-
-        <Pressable
-          accessibilityRole="button"
-          accessibilityLabel="Copy prep list to clipboard"
-          onPress={() => void copyPrepList()}
-          style={({ pressed }) => [
-            styles.copyButton,
-            pressed && styles.pressed,
-          ]}
-        >
+        <Pressable disabled={!loaded} accessibilityRole="button" onPress={() => void copyPrepList()} style={styles.copyButton}>
           <Text style={styles.copyButtonText}>Copy prep list</Text>
         </Pressable>
       </KeyboardAvoidingView>
 
-      <Modal
-        visible={!!previewItem?.photo}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPreviewId(null)}
-      >
+      <Modal visible={!!previewItem?.photo} transparent animationType="fade" onRequestClose={() => setPreviewId(null)}>
         {previewItem?.photo && (
           <View style={styles.modalBackdrop}>
             <Text style={styles.modalTitle}>{previewItem.name}</Text>
-            <Image
-              source={{ uri: previewItem.photo }}
-              style={styles.previewImage}
-              resizeMode="contain"
-            />
+            <Image source={{ uri: previewItem.photo }} style={styles.previewImage} resizeMode="contain" />
             <View style={styles.modalActions}>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  const id = previewItem.id;
-                  setPreviewId(null);
-                  choosePhoto(id);
-                }}
-                style={styles.modalButton}
-              >
+              <Pressable accessibilityRole="button" onPress={() => { setPreviewId(null); choosePhoto(previewItem.id); }} style={styles.modalButton}>
                 <Text style={styles.modalButtonText}>Change</Text>
               </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => {
-                  setPhoto(previewItem.id, undefined);
-                  setPreviewId(null);
-                }}
-                style={styles.modalButton}
-              >
+              <Pressable accessibilityRole="button" onPress={() => { setPhoto(previewItem.id, undefined); setPreviewId(null); }} style={styles.modalButton}>
                 <Text style={styles.modalButtonText}>Remove</Text>
               </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setPreviewId(null)}
-                style={[styles.modalButton, styles.modalClose]}
-              >
+              <Pressable accessibilityRole="button" onPress={() => setPreviewId(null)} style={[styles.modalButton, styles.modalClose]}>
                 <Text style={styles.modalButtonText}>Close</Text>
               </Pressable>
             </View>
           </View>
         )}
       </Modal>
+
+      <Modal visible={editing !== null} animationType="slide" onRequestClose={() => { setEditing(null); setEditError(''); }}>
+        <SafeAreaView style={styles.safeArea}>
+          <ScrollView contentContainerStyle={styles.editor} keyboardShouldPersistTaps="handled">
+            <Text style={styles.editorTitle}>Item settings</Text>
+            <Text style={styles.detail}>Set a unit and targets for the days you need. Blank days remain unset; use 0 when none is needed.</Text>
+            <Text style={styles.label}>Item name</Text>
+            <TextInput accessibilityLabel="Item name" value={editing?.name ?? ''} onChangeText={(name) => setEditing((current) => current ? { ...current, name } : current)} style={styles.nameInput} />
+            <Text style={styles.label}>Unit (for example, pans or pounds)</Text>
+            <TextInput accessibilityLabel="Unit" value={editing?.unit ?? ''} onChangeText={(unit) => setEditing((current) => current ? { ...current, unit } : current)} style={styles.nameInput} />
+            {editing?.note ? <Text style={styles.detail}>Previous or scanned amount: {editing.note}</Text> : null}
+            {DAYS.map((day, index) => (
+              <View key={day} style={styles.targetRow}>
+                <Text style={styles.label}>{day}</Text>
+                <TextInput
+                  accessibilityLabel={`${day} target`}
+                  value={editing?.targets[index] ?? ''}
+                  onChangeText={(value) => setEditing((current) => current ? { ...current, targets: current.targets.map((target, i) => i === index ? value : target) } : current)}
+                  keyboardType="decimal-pad"
+                  placeholder="Target"
+                  style={styles.amountInput}
+                />
+              </View>
+            ))}
+            {editError ? <Text accessibilityRole="alert" style={styles.error}>{editError}</Text> : null}
+            <Pressable accessibilityRole="button" onPress={saveItem} style={styles.copyButton}><Text style={styles.copyButtonText}>Save settings</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => { setEditing(null); setEditError(''); }} style={styles.secondaryButton}><Text style={styles.link}>Cancel</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={removeItem} style={styles.secondaryButton}><Text style={styles.error}>Remove item</Text></Pressable>
+          </ScrollView>
+        </SafeAreaView>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
-  safeArea: {
-    flex: 1,
-    backgroundColor: '#F4F1E8',
-  },
-  container: {
-    flex: 1,
-    paddingHorizontal: 18,
-  },
-  header: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    paddingTop: 12,
-    paddingBottom: 18,
-  },
-  eyebrow: {
-    color: '#B34A32',
-    fontSize: 12,
-    fontWeight: '800',
-    letterSpacing: 2,
-  },
-  title: {
-    color: '#20352A',
-    fontSize: 34,
-    fontWeight: '800',
-  },
-  clearButton: {
-    borderBottomWidth: 1,
-    borderBottomColor: '#69766D',
-    paddingVertical: 6,
-  },
-  clearButtonText: {
-    color: '#69766D',
-    fontSize: 14,
-    fontWeight: '700',
-  },
-  addRow: {
-    flexDirection: 'row',
-    gap: 10,
-    marginBottom: 12,
-  },
-  nameInput: {
-    flex: 1,
-    minHeight: 52,
-    borderRadius: 12,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#DDD9CC',
-    color: '#20352A',
-    paddingHorizontal: 15,
-    fontSize: 16,
-  },
-  addButton: {
-    minWidth: 68,
-    minHeight: 52,
-    borderRadius: 12,
-    backgroundColor: '#20352A',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  addButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-  },
-  pressed: {
-    opacity: 0.72,
-  },
-  listContent: {
-    paddingBottom: 12,
-  },
-  itemRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 72,
-    marginBottom: 8,
-    paddingHorizontal: 10,
-    borderRadius: 14,
-    backgroundColor: '#FFFFFF',
-    borderWidth: 1,
-    borderColor: '#E5E1D5',
-  },
-  removeButton: {
-    width: 34,
-    height: 34,
-    borderRadius: 17,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  removeButtonText: {
-    color: '#A65A4A',
-    fontSize: 24,
-    lineHeight: 28,
-  },
-  photoButton: {
-    width: 52,
-    height: 52,
-    marginRight: 10,
-    borderRadius: 10,
-    overflow: 'hidden',
-    backgroundColor: '#F7F5ED',
-    borderWidth: 1,
-    borderColor: '#DDD9CC',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  photo: {
-    width: '100%',
-    height: '100%',
-  },
-  photoPlaceholder: {
-    color: '#69766D',
-    fontSize: 12,
-  },
-  modalBackdrop: {
-    flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.88)',
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 20,
-  },
-  modalTitle: {
-    color: '#FFFFFF',
-    fontSize: 22,
-    fontWeight: '800',
-    marginBottom: 16,
-  },
-  previewImage: {
-    width: '100%',
-    maxWidth: 480,
-    aspectRatio: 1,
-  },
-  modalActions: {
-    flexDirection: 'row',
-    gap: 10,
-    marginTop: 20,
-  },
-  modalButton: {
-    paddingVertical: 12,
-    paddingHorizontal: 18,
-    borderRadius: 10,
-    backgroundColor: '#69766D',
-  },
-  modalClose: {
-    backgroundColor: '#B34A32',
-  },
-  modalButtonText: {
-    color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  itemName: {
-    flex: 1,
-    color: '#20352A',
-    fontSize: 17,
-    fontWeight: '700',
-  },
-  amountInput: {
-    width: 96,
-    minHeight: 48,
-    marginLeft: 8,
-    borderRadius: 10,
-    backgroundColor: '#F7F5ED',
-    borderWidth: 1,
-    borderColor: '#DDD9CC',
-    color: '#20352A',
-    textAlign: 'center',
-    fontSize: 16,
-  },
-  emptyState: {
-    alignItems: 'center',
-    paddingVertical: 48,
-  },
-  emptyTitle: {
-    color: '#20352A',
-    fontSize: 18,
-    fontWeight: '800',
-  },
-  emptyText: {
-    marginTop: 6,
-    color: '#69766D',
-    fontSize: 15,
-    textAlign: 'center',
-  },
-  copyButton: {
-    minHeight: 56,
-    marginBottom: 12,
-    borderRadius: 14,
-    backgroundColor: '#B34A32',
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  copyButtonText: {
-    color: '#FFFFFF',
-    fontSize: 18,
-    fontWeight: '800',
-  },
+  safeArea: { flex: 1, backgroundColor: '#F4F1E8' },
+  container: { flex: 1, paddingHorizontal: 18 },
+  header: { paddingTop: 12, paddingBottom: 18 },
+  eyebrow: { color: '#B34A32', fontSize: 12, fontWeight: '800', letterSpacing: 2 },
+  title: { color: '#20352A', fontSize: 34, fontWeight: '800' },
+  subtitle: { color: '#69766D', fontSize: 14 },
+  addRow: { flexDirection: 'row', gap: 10, marginBottom: 12 },
+  nameInput: { flex: 1, minHeight: 52, borderRadius: 12, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#DDD9CC', color: '#20352A', paddingHorizontal: 15, fontSize: 16 },
+  addButton: { minWidth: 68, minHeight: 52, borderRadius: 12, backgroundColor: '#20352A', alignItems: 'center', justifyContent: 'center' },
+  addButtonText: { color: '#FFF', fontSize: 16, fontWeight: '800' },
+  listContent: { paddingBottom: 12 },
+  itemRow: { marginBottom: 8, padding: 14, borderRadius: 14, backgroundColor: '#FFF', borderWidth: 1, borderColor: '#E5E1D5', gap: 6 },
+  itemHeading: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  photoButton: { width: 52, height: 52, marginRight: 10, borderRadius: 10, overflow: 'hidden', backgroundColor: '#F7F5ED', borderWidth: 1, borderColor: '#DDD9CC', alignItems: 'center', justifyContent: 'center' },
+  photo: { width: '100%', height: '100%' },
+  photoPlaceholder: { color: '#69766D', fontSize: 12 },
+  modalBackdrop: { flex: 1, backgroundColor: 'rgba(0,0,0,0.88)', alignItems: 'center', justifyContent: 'center', padding: 20 },
+  modalTitle: { color: '#FFF', fontSize: 22, fontWeight: '800', marginBottom: 16 },
+  previewImage: { width: '100%', maxWidth: 480, aspectRatio: 1 },
+  modalActions: { flexDirection: 'row', gap: 10, marginTop: 20 },
+  modalButton: { paddingVertical: 12, paddingHorizontal: 18, borderRadius: 10, backgroundColor: '#69766D' },
+  modalClose: { backgroundColor: '#B34A32' },
+  modalButtonText: { color: '#FFF', fontSize: 16, fontWeight: '700' },
+  itemName: { flex: 1, color: '#20352A', fontSize: 17, fontWeight: '700' },
+  detail: { color: '#536459', fontSize: 15, lineHeight: 21 },
+  countRow: { flexDirection: 'row', alignItems: 'center', gap: 10 },
+  amountInput: { width: 110, minHeight: 46, borderRadius: 10, backgroundColor: '#F7F5ED', borderWidth: 1, borderColor: '#DDD9CC', color: '#20352A', textAlign: 'center', fontSize: 16 },
+  prep: { color: '#B34A32', fontWeight: '700', fontSize: 15 },
+  emptyText: { color: '#69766D', textAlign: 'center', paddingVertical: 36, fontSize: 15 },
+  copyButton: { minHeight: 56, marginBottom: 12, borderRadius: 14, backgroundColor: '#B34A32', alignItems: 'center', justifyContent: 'center' },
+  copyButtonText: { color: '#FFF', fontSize: 18, fontWeight: '800' },
+  message: { color: '#20352A', fontSize: 14, marginBottom: 10 },
+  error: { color: '#A12A1C', fontSize: 15 },
+  link: { color: '#20352A', fontSize: 16, fontWeight: '700', padding: 8 },
+  editor: { flexGrow: 1, padding: 20, gap: 10 },
+  editorTitle: { color: '#20352A', fontSize: 28, fontWeight: '800' },
+  label: { color: '#20352A', fontWeight: '700', fontSize: 15 },
+  targetRow: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  secondaryButton: { alignItems: 'center', padding: 10 },
 });
