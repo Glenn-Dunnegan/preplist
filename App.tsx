@@ -125,18 +125,17 @@ export default function App() {
     setEditError('');
   };
 
-  const removeItem = () => {
-    if (!editing) return;
-    const id = editing.id;
+  const removeItem = (target: PrepItem) => {
+    const { id, name } = target;
     const remove = () => {
       setItems((current) => current.filter((item) => item.id !== id));
-      setEditing(null);
+      setEditing((current) => (current?.id === id ? null : current));
       setEditError('');
     };
     if (Platform.OS === 'web') {
-      if (window.confirm(`Remove ${editing.name} from this phone?`)) remove();
+      if (window.confirm(`Remove ${name} from this phone?`)) remove();
     } else {
-      Alert.alert('Remove item?', `Remove ${editing.name} from this phone?`, [
+      Alert.alert('Remove item?', `Remove ${name} from this phone?`, [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Remove', style: 'destructive', onPress: remove },
       ]);
@@ -259,6 +258,9 @@ export default function App() {
                   <Pressable accessibilityRole="button" accessibilityLabel={`Edit ${item.name}`} onPress={() => { setEditing({ ...item, targets: [...item.targets] }); setEditError(''); }}>
                     <Text style={styles.link}>Edit</Text>
                   </Pressable>
+                  <Pressable accessibilityRole="button" accessibilityLabel={`Delete ${item.name}`} onPress={() => removeItem(item)}>
+                    <Text style={[styles.link, styles.error]}>Delete</Text>
+                  </Pressable>
                 </View>
                 <Text style={styles.detail}>Target: {item.unit && quantity(item.targets[dayIndex]) !== null ? `${item.targets[dayIndex]} ${item.unit}` : 'Not set'}</Text>
                 <View style={styles.countRow}>
@@ -337,7 +339,7 @@ export default function App() {
             {editError ? <Text accessibilityRole="alert" style={styles.error}>{editError}</Text> : null}
             <Pressable accessibilityRole="button" onPress={saveItem} style={styles.copyButton}><Text style={styles.copyButtonText}>Save settings</Text></Pressable>
             <Pressable accessibilityRole="button" onPress={() => { setEditing(null); setEditError(''); }} style={styles.secondaryButton}><Text style={styles.link}>Cancel</Text></Pressable>
-            <Pressable accessibilityRole="button" onPress={removeItem} style={styles.secondaryButton}><Text style={styles.error}>Remove item</Text></Pressable>
+            <Pressable accessibilityRole="button" onPress={() => editing && removeItem(editing)} style={styles.secondaryButton}><Text style={styles.error}>Remove item</Text></Pressable>
           </ScrollView>
         </SafeAreaView>
       </Modal>
