@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { buildPrepList, countForDate, localDate, quantity, validTarget, needed, parsePrepList, parseSavedLists, mergePrepList, migrateItems } = require('../prepImport.ts');
+const { buildPrepList, countForDate, lineCountForDate, localDate, quantity, validTarget, needed, parsePrepList, parseSavedLists, mergePrepList, migrateItems } = require('../prepImport.ts');
 
 test('only valid nonnegative amounts are used and prep never goes below zero', () => {
   for (const invalid of ['', '-1', '1e3', '3.1234', 'NaN']) assert.equal(quantity(invalid), null);
@@ -71,4 +71,20 @@ test('migration preserves photos from both legacy and current inventory', () => 
   assert.equal(current.photo, legacy.photo);
   assert.equal(current.targets[4], '5');
   assert.throws(() => migrateItems([{ id: '2', name: 'Bad photo', photo: 42 }]));
+});
+
+test('line counts persist separately and do not affect prep amounts', () => {
+  const now = new Date(2026, 11, 31, 12);
+  const [item] = migrateItems([{ id: '1', name: 'Tomatoes' }]);
+  item.unit = 'pans';
+  item.targets[4] = '5';
+  item.onHand = '2';
+  item.countDate = localDate(now);
+  item.onLine = '4';
+  item.lineCountDate = localDate(now);
+  const [reloaded] = migrateItems([JSON.parse(JSON.stringify(item))]);
+  assert.equal(lineCountForDate(reloaded, '2026-12-31'), '4');
+  assert.equal(lineCountForDate(reloaded, '2027-01-01'), '');
+  assert.deepEqual(buildPrepList([reloaded], now), { text: 'Prep list - Thursday\n- Tomatoes: 3 pans' });
+  assert.throws(() => migrateItems([{ ...item, onLine: 4 }]));
 });
