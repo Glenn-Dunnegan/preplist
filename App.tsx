@@ -142,6 +142,25 @@ export default function App() {
     }
   };
 
+  const startOver = () => {
+    if (!items.length) return;
+    const clear = () => {
+      setItems([]);
+      setEditing(null);
+      setEditError('');
+      setMessage('');
+    };
+    const prompt = `Remove all ${items.length} item${items.length === 1 ? '' : 's'} from this phone? Saved prep lists are kept.`;
+    if (Platform.OS === 'web') {
+      if (window.confirm(prompt)) clear();
+    } else {
+      Alert.alert('Start over?', prompt, [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Start over', style: 'destructive', onPress: clear },
+      ]);
+    }
+  };
+
   const copyPrepList = async () => {
     const result = buildPrepList(items, new Date());
     if ('error' in result) {
@@ -192,6 +211,7 @@ export default function App() {
           <Text style={styles.eyebrow}>KITCHEN</Text>
           <Text style={styles.title}>Prep List</Text>
           <Text style={styles.subtitle}>{dayName} · {date} · Saved on this phone</Text>
+          <Text accessibilityLiveRegion="polite" style={styles.itemCount}>{items.length} {items.length === 1 ? 'item' : 'items'} on the list</Text>
           <View style={styles.headerActions}>
             <Pressable disabled={!loaded} accessibilityRole="button" onPress={() => {
               if (!items.length) {
@@ -205,6 +225,9 @@ export default function App() {
             </Pressable>
             <Pressable accessibilityRole="button" onPress={() => router.push('/saved')}>
               <Text style={styles.link}>Saved prep lists</Text>
+            </Pressable>
+            <Pressable disabled={!loaded || !items.length} accessibilityRole="button" onPress={startOver}>
+              <Text style={[styles.link, styles.error, !items.length && styles.disabledText]}>Start over</Text>
             </Pressable>
           </View>
         </View>
@@ -353,6 +376,8 @@ const styles = StyleSheet.create({
   header: { paddingTop: 12, paddingBottom: 18 },
   eyebrow: { color: '#B34A32', fontSize: 12, fontWeight: '800', letterSpacing: 2 },
   title: { color: '#20352A', fontSize: 34, fontWeight: '800' },
+  itemCount: { color: '#20352A', fontSize: 16, fontWeight: '800', marginTop: 2 },
+  disabledText: { opacity: 0.4 },
   subtitle: { color: '#69766D', fontSize: 14 },
   headerActions: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 8 },
   checklistButton: { backgroundColor: '#20352A', borderRadius: 10, paddingHorizontal: 14, paddingVertical: 11 },

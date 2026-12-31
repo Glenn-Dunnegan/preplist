@@ -36,5 +36,29 @@
     <noscript> You need to enable JavaScript to run this app. </noscript>
     <!-- The root element for your Expo app. -->
     <div id="root"></div>
+    <script>
+      // GitHub Pages lets browsers cache this page for ~10 minutes. Check for a
+      // newer build on load and reload once if the app bundle has changed.
+      window.addEventListener('DOMContentLoaded', function () {
+        var bundle = /\/web\/entry-\w+\.js/;
+        var tag = document.querySelector('script[src*="/web/entry-"]');
+        var current = tag && (tag.getAttribute('src').match(bundle) || [])[0];
+        if (!current || !window.fetch) return;
+        fetch(location.pathname, { cache: 'no-store' })
+          .then(function (res) { return res.text(); })
+          .then(function (html) {
+            var latest = (html.match(bundle) || [])[0];
+            if (!latest || latest === current) return;
+            try {
+              if (sessionStorage.getItem('preplist-reloaded') === latest) return;
+              sessionStorage.setItem('preplist-reloaded', latest);
+            } catch (e) {
+              return;
+            }
+            location.reload();
+          })
+          .catch(function () {});
+      });
+    </script>
   </body>
 </html>
