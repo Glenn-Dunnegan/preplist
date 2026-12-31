@@ -1,11 +1,14 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Clipboard from 'expo-clipboard';
+import * as ImagePicker from 'expo-image-picker';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
 import {
   Alert,
   FlatList,
+  Image,
   KeyboardAvoidingView,
+  Modal,
   Platform,
   Pressable,
   SafeAreaView,
@@ -19,6 +22,7 @@ type PrepItem = {
   id: string;
   name: string;
   amount: string;
+  photo?: string;
 };
 
 const STORAGE_KEY = '@preplist/items';
@@ -27,6 +31,8 @@ export default function App() {
   const [items, setItems] = useState<PrepItem[]>([]);
   const [newItemName, setNewItemName] = useState('');
   const [loaded, setLoaded] = useState(false);
+  const [previewId, setPreviewId] = useState<string | null>(null);
+  const previewItem = items.find((item) => item.id === previewId);
 
   useEffect(() => {
     const loadItems = async () => {
@@ -68,6 +74,56 @@ export default function App() {
     setItems((current) =>
       current.map((item) => (item.id === id ? { ...item, amount } : item)),
     );
+  };
+
+  const setPhoto = (id: string, photo?: string) => {
+    setItems((current) =>
+      current.map((item) => (item.id === id ? { ...item, photo } : item)),
+    );
+  };
+
+  const pickPhoto = async (id: string, source: 'camera' | 'library') => {
+    try {
+      const options: ImagePicker.ImagePickerOptions = {
+        mediaTypes: ['images'],
+        allowsEditing: true,
+        aspect: [1, 1],
+        quality: 0.4,
+        base64: true,
+      };
+
+      if (source === 'camera') {
+        const permission = await ImagePicker.requestCameraPermissionsAsync();
+        if (!permission.granted) {
+          Alert.alert('Camera blocked', 'Allow camera access to take a photo.');
+          return;
+        }
+      }
+
+      const result =
+        source === 'camera'
+          ? await ImagePicker.launchCameraAsync(options)
+          : await ImagePicker.launchImageLibraryAsync(options);
+      const asset = result.canceled ? undefined : result.assets[0];
+      if (!asset?.base64) return;
+
+      // Stored inline so photos persist with the item and work on web.
+      setPhoto(id, `data:${asset.mimeType ?? 'image/jpeg'};base64,${asset.base64}`);
+    } catch {
+      Alert.alert('Could not add photo', 'Something went wrong picking the photo.');
+    }
+  };
+
+  const choosePhoto = (id: string) => {
+    if (Platform.OS === 'web') {
+      void pickPhoto(id, 'library');
+      return;
+    }
+    Alert.alert('Item photo', undefined, [
+      { text: 'Take photo', onPress: () => void pickPhoto(id, 'camera') },
+      { text: 'Choose from library', onPress: () => void pickPhoto(id, 'library') },
+      { text: 'Cancel', style: 'cancel' },
+    ]);
   };
 
   const removeItem = (id: string) => {
@@ -162,6 +218,23 @@ export default function App() {
                 <Text style={styles.removeButtonText}>×</Text>
               </Pressable>
 
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel={
+                  item.photo ? `View photo of ${item.name}` : `Add photo of ${item.name}`
+                }
+                onPress={() =>
+                  item.photo ? setPreviewId(item.id) : choosePhoto(item.id)
+                }
+                style={styles.photoButton}
+              >
+                {item.photo ? (
+                  <Image source={{ uri: item.photo }} style={styles.photo} />
+                ) : (
+                  <Text style={styles.photoPlaceholder}>+📷</Text>
+                )}
+              </Pressable>
+
               <Text numberOfLines={2} style={styles.itemName}>
                 {item.name}
               </Text>
@@ -190,6 +263,54 @@ export default function App() {
           <Text style={styles.copyButtonText}>Copy prep list</Text>
         </Pressable>
       </KeyboardAvoidingView>
+
+      <Modal
+        visible={!!previewItem?.photo}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setPreviewId(null)}
+      >
+        {previewItem?.photo && (
+          <View style={styles.modalBackdrop}>
+            <Text style={styles.modalTitle}>{previewItem.name}</Text>
+            <Image
+              source={{ uri: previewItem.photo }}
+              style={styles.previewImage}
+              resizeMode="contain"
+            />
+            <View style={styles.modalActions}>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  const id = previewItem.id;
+                  setPreviewId(null);
+                  choosePhoto(id);
+                }}
+                style={styles.modalButton}
+              >
+                <Text style={styles.modalButtonText}>Change</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => {
+                  setPhoto(previewItem.id, undefined);
+                  setPreviewId(null);
+                }}
+                style={styles.modalButton}
+              >
+                <Text style={styles.modalButtonText}>Remove</Text>
+              </Pressable>
+              <Pressable
+                accessibilityRole="button"
+                onPress={() => setPreviewId(null)}
+                style={[styles.modalButton, styles.modalClose]}
+              >
+                <Text style={styles.modalButtonText}>Close</Text>
+              </Pressable>
+            </View>
+          </View>
+        )}
+      </Modal>
     </SafeAreaView>
   );
 }
@@ -288,6 +409,63 @@ const styles = StyleSheet.create({
     color: '#A65A4A',
     fontSize: 24,
     lineHeight: 28,
+  },
+  photoButton: {
+    width: 52,
+    height: 52,
+    marginRight: 10,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: '#F7F5ED',
+    borderWidth: 1,
+    borderColor: '#DDD9CC',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  photo: {
+    width: '100%',
+    height: '100%',
+  },
+  photoPlaceholder: {
+    color: '#69766D',
+    fontSize: 12,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.88)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalTitle: {
+    color: '#FFFFFF',
+    fontSize: 22,
+    fontWeight: '800',
+    marginBottom: 16,
+  },
+  previewImage: {
+    width: '100%',
+    maxWidth: 480,
+    aspectRatio: 1,
+  },
+  modalActions: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 20,
+  },
+  modalButton: {
+    paddingVertical: 12,
+    paddingHorizontal: 18,
+    borderRadius: 10,
+    backgroundColor: '#69766D',
+  },
+  modalClose: {
+    backgroundColor: '#B34A32',
+  },
+  modalButtonText: {
+    color: '#FFFFFF',
+    fontSize: 16,
+    fontWeight: '700',
   },
   itemName: {
     flex: 1,
