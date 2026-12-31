@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { countForDate, localDate, quantity, validTarget, needed, parsePrepList, mergePrepList, migrateItems } = require('../prepImport.ts');
+const { buildPrepList, countForDate, localDate, quantity, validTarget, needed, parsePrepList, parseSavedLists, mergePrepList, migrateItems } = require('../prepImport.ts');
 
 test('only valid nonnegative amounts are used and prep never goes below zero', () => {
   for (const invalid of ['', '-1', '1e3', '3.1234', 'NaN']) assert.equal(quantity(invalid), null);
@@ -14,6 +14,29 @@ test('daily targets may be left blank, but entered targets must be valid', () =>
   assert.ok(['', ' ', '0', '2.5'].every(validTarget));
   assert.ok(['-1', '1e3', '3.1234'].every((value) => !validTarget(value)));
   assert.equal(needed('', '0'), null);
+});
+
+test('generated lists use the same validated counts and targets as clipboard lists', () => {
+  const now = new Date(2026, 11, 31, 12);
+  const [item] = migrateItems([{ id: '1', name: 'Tomatoes' }]);
+  item.unit = 'pans';
+  item.targets[4] = '5';
+  item.onHand = '2';
+  item.countDate = localDate(now);
+  assert.deepEqual(buildPrepList([item], now), { text: 'Prep list - Thursday\n- Tomatoes: 3 pans' });
+  item.onHand = '5';
+  assert.deepEqual(buildPrepList([item], now), { text: 'Prep list - Thursday\nNothing to prep.' });
+  item.countDate = '2026-12-30';
+  assert.match(buildPrepList([item], now).error, /on-hand/);
+  item.targets[4] = '';
+  assert.match(buildPrepList([item], now).error, /Thursday target/);
+});
+
+test('saved list history validates snapshots without altering their contents', () => {
+  const list = { id: '1', createdAt: '2026-12-31T12:00:00.000Z', text: 'Prep list - Thursday\n- Tomatoes: 3 pans' };
+  assert.deepEqual(parseSavedLists([list]), [list]);
+  assert.throws(() => parseSavedLists([{ ...list, createdAt: 'invalid' }]));
+  assert.throws(() => parseSavedLists({}));
 });
 
 test('photo import parses notes and does not overwrite existing item targets', () => {
