@@ -1,0 +1,19 @@
+{
+  "name": "PrepList",
+  "short_name": "PrepList",
+  "description": "Kitchen inventory and prep list",
+  "start_url": "/preplist/",
+  "scope": "/preplist/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "theme_color": "#20352A",
+  "background_color": "#F4F1E8",
+  "icons": [
+    {
+      "src": "/preplist/apple-touch-icon.png",
+      "sizes": "1024x1024",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
