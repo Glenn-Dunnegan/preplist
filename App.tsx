@@ -19,6 +19,7 @@ import {
   View,
 } from 'react-native';
 import PhotoImport from './PhotoImport';
+import SharedInventoryControls from './SharedInventoryControls';
 import { useInventory } from './InventoryContext';
 import { buildPrepList, countForDate, createItem, DAYS, lineCountForDate, localDate, mergePrepList, needed, quantity, validTarget, type PrepItem } from './prepImport';
 import { savePrepList } from './savedLists';
@@ -212,6 +213,7 @@ export default function App() {
 
         {loadError ? <Text accessibilityRole="alert" style={styles.error}>{loadError}</Text> : null}
         {saveError ? <Text accessibilityRole="alert" style={styles.error}>{saveError}</Text> : null}
+        <SharedInventoryControls />
         <View style={styles.addRow}>
           <TextInput
             accessibilityLabel="New inventory item name"
